@@ -9,6 +9,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function riyadhToday() { return new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10); }
 function addDays(d, n) { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+const HRAD = (h.radius || 3) + 0.5;
 const D0 = riyadhToday(); const DATES = Array.from({ length: DAYS }, (_, i) => addDays(D0, i));
 
 // Google Hotels date token (same as the research scripts)
@@ -54,10 +55,14 @@ async function booking(p, d) {
   let cards = [];
   for (let i = 0; i < 20; i++) { await sleep(1000); cards = await p.evaluate(BK_EXTRACT); if (cards.length && i > 3) break; }
   if (cards.length) {
-    for (let k = 0; k < 3; k++) {
+    // keep loading more results (Booking.com shows 25 at a time) until the list stops growing or passes the radius
+    for (let k = 0, last = 0; k < +(process.env.BOOKING_PAGES || 8); k++) {
       await p.mouse.wheel(0, 8000); await sleep(1500);
+      const now = await p.evaluate(() => document.querySelectorAll('[data-testid="property-card"]').length);
+      const far = await p.evaluate(() => { const d = [...document.querySelectorAll('[data-testid="distance"]')].pop()?.innerText || ''; const m = d.match(/([\d.]+)\s*km/); return m ? +m[1] : 0; });
+      if (k && (now === last || far > HRAD)) break; last = now;
       const more = p.getByRole('button', { name: /Load more results/i }).first();
-      if (k < 2 && await more.count()) { await more.click({ timeout: 3000 }).catch(() => {}); await sleep(2500); }
+      if (await more.count()) { await more.click({ timeout: 3000 }).catch(() => {}); await sleep(2500); } else break;
     }
     cards = await p.evaluate(BK_EXTRACT);
   }
@@ -73,7 +78,7 @@ async function agoda(p, d) {
     const url = `https://www.agoda.com/search?area=${area}&selectedproperty=${h.agoda_own}&checkIn=${d}&los=1&rooms=1&adults=2&children=0&currency=SAR&locale=en-us&cid=-1`;
     await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await sleep(9000);
-    for (let i = 0; i < 3; i++) { await p.mouse.wheel(0, 3000); await sleep(1500); }
+    for (let i = 0, n = -1; i < 10; i++) { await p.mouse.wheel(0, 3000); await sleep(1500); if (i > 2 && props.size === n) break; n = props.size; }   // scroll until Agoda stops adding places
   }
   if (!props.has(h.agoda_own)) {  // our listing is not in the area list: open a search for our own property
     await p.goto(`https://www.agoda.com/search?city=${h.agoda_city}&selectedproperty=${h.agoda_own}&checkIn=${d}&los=1&rooms=1&adults=2&children=0&currency=SAR&locale=en-us&cid=-1`, { waitUntil: 'domcontentloaded', timeout: 45000 });
