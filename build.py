@@ -138,9 +138,6 @@ def t_x(k, raw, pick):
     ok = len({d for v in G.values() for d in v})
     return {'own': own, 'rows': rows, 'ok': ok}
 
-def pick_trip(o):
-    if 'Trip.com' in o: return o['Trip.com'], 'Trip.com'
-
 def pick_expedia(o):
     if 'Expedia.com' in o: return o['Expedia.com'], 'Expedia.com'
     if 'Hotels.com' in o: return o['Hotels.com'], 'Hotels.com (Expedia Group)'
@@ -261,20 +258,20 @@ def hotel_page(k, D, nav):
             ('Price shown', "Agoda's cheapest room for that night, 2 adults, <strong>without</strong> VAT and fees (Agoda's own \"price before taxes\")."),
             ('Colours', '<span class="sw lo"></span> Red = cheaper than us that night. <span class="sw we"></span> Shaded columns = Thursday and Friday.'),
             ('Links', 'Click a name or a price to open that place on Agoda for that night.')]),
-        ('trip', 'Nearest places on Trip.com', 'TripAdvisor', [
-            ('Who is compared', f'The 20 nearest places within {h.get("google_radius", h["radius"]):g} km of {E(h["label"])} that TripAdvisor lists and that have guest reviews. Villas, chalets, resorts and hostels are left out.'),
-            ('Price shown', "Trip.com's cheapest room for that night, 2 adults, <strong>without</strong> taxes and fees."),
-            ('Where it comes from', 'TripAdvisor, which compares the booking sites for each place (read through the Xotelo price service). TripAdvisor gives prices in US dollars; we show them in riyals (× 3.75).'),
-            ('Colours', '<span class="sw lo"></span> Red = cheaper than us on Trip.com that night.'),
+        ('expedia', 'Nearest places on Expedia', 'TripAdvisor', [
+            ('Who is compared', f'The 20 nearest places within {h.get("google_radius", h["radius"]):g} km of {E(h["label"])} that TripAdvisor lists with booking-site prices.'),
+            ('Price shown', "Expedia's cheapest room for that night, <strong>without</strong> taxes and fees. If Expedia has no price that night we show Hotels.com: it belongs to Expedia and sells the same rooms."),
+            ('Where it comes from', 'TripAdvisor, which compares the booking sites for each place (read through the Xotelo price service), in US dollars shown in riyals (× 3.75). Google Hotels stopped letting the robot read prices on 2 Dec 2026, and Expedia blocks robots on its own site. TripAdvisor rarely lists Expedia for places in Saudi Arabia, so this table is mostly empty.'),
+            ('Colours', '<span class="sw lo"></span> Red = cheaper than us on Expedia that night.'),
             ('Links', 'Click a name or a price to open that place on TripAdvisor: it lists every booking site with its price.')]),
-        ('avg', 'Average of booking sites', 'TripAdvisor', [
-            ('Who is compared', 'The same nearest places as the Trip.com table.'),
-            ('Price shown', 'For each place: the average of its cheapest room on <strong>Booking.com, Agoda, Trip.com, Expedia and Hotels.com</strong> (only the sites TripAdvisor lists for that night), <strong>without</strong> taxes and fees. Hover a price to see each site. Expedia and Hotels.com are rarely listed for places in Saudi Arabia.'),
-            ('Where it comes from', 'TripAdvisor, which compares the booking sites for each place (read through the Xotelo price service). Prices in US dollars shown in riyals (× 3.75).'),
-            ('Colours', '<span class="sw lo"></span> Red = cheaper than our own average that night.'),
+        ('avg', 'Average of 5 platforms', 'TripAdvisor', [
+            ('Who is compared', 'The same nearest places as the Expedia table.'),
+            ('Price shown', 'For each place: the average of its cheapest room on <strong>Booking.com, Agoda, Expedia, Hotels.com and Trip.com</strong> (only the platforms that have a price that night), <strong>without</strong> taxes and fees. Hover a price to see each platform.'),
+            ('Where it comes from', 'TripAdvisor, which compares the booking sites for each place (read through the Xotelo price service), in US dollars shown in riyals (× 3.75). A blank cell means no platform had a room at that place that night.'),
+            ('Colours', '<span class="sw lo"></span> Red = cheaper than our own 5-platform average that night.'),
             ('Links', 'Click a name or a price to open that place on TripAdvisor.')]),
     ]
-    jump = ''.join(f'<a href="#{sid}">{E(title.replace("All nearby places on ", "").replace("Nearest places on ", "").replace("Average of booking sites", "Average"))}</a>' for sid, title, _, _ in spec)
+    jump = ''.join(f'<a href="#{sid}">{E(title.replace("All nearby places on ", "").replace("Nearest places on ", ""))}</a>' for sid, title, _, _ in spec)
     for sid, title, src, items in spec:
         tab = D['tables'].get(sid)
         upd = D['updated_by'].get(sid)
@@ -289,14 +286,14 @@ def hotel_page(k, D, nav):
         o = tab['own'].get(d0, {}).get('v'); m = middles(tab, [d0]).get(d0)
         return o, m
     tiles = ''
-    for sid, nm in (('booking', 'Booking.com'), ('agoda', 'Agoda'), ('avg', 'Booking-site average')):
+    for sid, nm in (('booking', 'Booking.com'), ('agoda', 'Agoda'), ('avg', '5-platform average')):
         o, m = kv(sid)
         tiles += (f'<div class="kpi"><span class="kl">{nm}, tonight</span><span class="kv">{o if o else "–"} <small>our price</small></span>'
                   '<span class="ks">' + ("Competitors’ middle price: <strong>" + str(m[0]) + "</strong> (" + str(m[1]) + " places)" if m else "No competitor prices tonight") + '</span></div>')
     return page(f'{h["label"]} competitor prices', nav, k, f'''
 <header class="hhead"><p class="crumb"><a href="../">All hotels</a> <span aria-hidden="true">›</span> {E(h["label"])}</p>
 <h1>{E(h["label"])} <span class="city">{E(h["city"])} · {E(h["kind"])}</span></h1>
-<p class="intro">Our prices against nearby competitors on Booking.com, Agoda and Trip.com, and the average of the booking sites, for every night from today to 30 days ahead. SAR per night, 2 adults, <strong>without</strong> VAT and fees.</p>
+<p class="intro">Our prices against nearby competitors on Booking.com, Agoda, Expedia and 5 platforms together, for every night from today to 30 days ahead. SAR per night, 2 adults, <strong>without</strong> VAT and fees.</p>
 <div class="kpis">{tiles}</div>
 <nav class="jump" aria-label="Tables on this page">{jump}</nav></header>
 {"".join(secs)}''', D['updated'])
@@ -314,7 +311,7 @@ def page(title, nav, active, body, updated, root=False):
 <link rel="stylesheet" href="{pre}assets/site.css"></head><body>
 <div class="bar"><div class="barin"><a class="brand" href="{pre}">Swiss Blue <span>rates</span></a><nav class="htabs" aria-label="Hotels">{tabs}</nav></div></div>
 <main>{sync}{body}</main>
-<footer><p>Data: Booking.com and Agoda searches, and TripAdvisor (through the Xotelo price service) for Trip.com and the other booking sites. Updated every 8 hours by a robot (and whenever someone presses Sync now); prices can change at any time. Not indexed by search engines.</p></footer>
+<footer><p>Data: Booking.com and Agoda searches, and TripAdvisor (through the Xotelo price service) for Expedia, Hotels.com and Trip.com. Updated every 8 hours by a robot (and whenever someone presses Sync now); prices can change at any time. Not indexed by search engines.</p></footer>
 <script src="{pre}assets/site.js" defer></script></body></html>'''
 
 def home(all_D):
@@ -322,7 +319,7 @@ def home(all_D):
     cards = ''
     for k, D in all_D.items():
         h = H[k]; d0 = D['dates'][0]; lines = ''
-        for sid, nm in (('booking', 'Booking.com'), ('agoda', 'Agoda'), ('avg', 'Site average')):
+        for sid, nm in (('booking', 'Booking.com'), ('agoda', 'Agoda'), ('avg', '5 platforms')):
             tab = D['tables'].get(sid) or {'own': {}, 'rows': []}
             o = tab['own'].get(d0, {}).get('v'); m = middles(tab, [d0]).get(d0)
             ch = sum(1 for e in tab['rows'] if d0 in e['p'] and o and e['p'][d0] < o)
@@ -332,7 +329,7 @@ def home(all_D):
 <table class="mini"><thead><tr><th scope="col">Tonight</th><th scope="col">Us</th><th scope="col">Competitors\u2019 middle</th><th scope="col">Cheaper than us</th></tr></thead><tbody>{lines}</tbody></table>
 <span class="go">Open {E(h["label"])} calendar →</span></a>'''
     body = f'''<header class="hhead"><p class="eyebrow">Swiss Blue · competitor prices</p><h1>Choose a hotel</h1>
-<p class="intro">Each hotel has its own page with 30-night price calendars on Booking.com, Agoda, Trip.com and the average of the booking sites. SAR per night, 2 adults, without VAT and fees.</p></header>
+<p class="intro">Each hotel has its own page with 30-night price calendars on Booking.com, Agoda, Expedia and the average of 5 platforms. SAR per night, 2 adults, without VAT and fees.</p></header>
 <div class="hgrid">{cards}</div>'''
     return page('Competitor prices', None, None, body, upd, root=True)
 
@@ -365,7 +362,7 @@ def main():
         if not dates: continue
         fin = raw.get('finished') or datetime.datetime.now(TZ).isoformat()
         tabs = {'booking': t_booking(k, raw), 'agoda': t_agoda(k, raw),
-                'trip': t_x(k, raw, pick_trip), 'avg': t_x(k, raw, pick_avg)}
+                'expedia': t_x(k, raw, pick_expedia), 'avg': t_x(k, raw, pick_avg)}
         if prev.get('src_avg') != 'tripadvisor':   # the last published 5-platform table came from Google: do not mix it in
             prev = dict(prev, tables={x: v for x, v in (prev.get('tables') or {}).items() if x not in ('avg', 'expedia')})
         D = {'dates': dates, 'tables': {}, 'updated_by': {}, 'kept': {}, 'src_avg': 'tripadvisor'}
