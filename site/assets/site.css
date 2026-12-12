@@ -86,3 +86,4 @@ footer{max-width:1280px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-lef
 @keyframes blink{50%{opacity:.25}}
 .hcard .live{margin-right:6px}
 @media (prefers-reduced-motion:reduce){.live::after,.btn .dot{animation:none}}
+.cal td.st{font-style:italic;opacity:.72}

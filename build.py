@@ -136,6 +136,32 @@ def middles(tab, dates):
         if v: m[d] = (int(st.median(v)), len(v))
     return m
 
+def count_on(tab, d):
+    return sum(1 for e in tab.get('rows', []) if d in e.get('p', {})) + (1 if d in tab.get('own', {}) else 0)
+
+def merge(new, prev, prev_time, dates):
+    """Night by night: keep this run's prices, but where this run read clearly fewer places than the last published
+    table (a search that failed or was blocked), show the last published prices for that night instead of blanks.
+    'old' maps each such night to the time those prices were read."""
+    if not prev: return dict(new, old={})
+    out = {'own': dict(new['own']), 'rows': [dict(e, p=dict(e['p']), u=dict(e['u']), t=dict(e['t'])) for e in new['rows']], 'ok': new['ok'], 'old': {}}
+    by = {e['name']: e for e in out['rows']}
+    pold = prev.get('old') or {}
+    for d in dates:
+        n, o = count_on(new, d), count_on(prev, d)
+        if o == 0 or n >= max(1, o // 2): continue
+        out['old'][d] = pold.get(d) or prev_time
+        if d in prev.get('own', {}): out['own'][d] = prev['own'][d]
+        for pe in prev.get('rows', []):
+            if d not in pe.get('p', {}): continue
+            e = by.get(pe['name'])
+            if e is None:
+                e = {k: v for k, v in pe.items() if k not in ('p', 'u', 't')}; e.update(p={}, u={}, t={})
+                by[pe['name']] = e; out['rows'].append(e)
+            e['p'][d] = pe['p'][d]; e['u'][d] = pe.get('u', {}).get(d); e['t'][d] = pe.get('t', {}).get(d, '')
+    out['rows'].sort(key=lambda e: (e.get('km') is None, e.get('km') or 0))
+    return out
+
 # ---------- HTML
 def dhead(dates):
     months, cur = [], None
@@ -164,15 +190,18 @@ def table(tab, dates, label, src_name, rowlink):
             x = date_cls = ''
             dd = datetime.date.fromisoformat(d)
             we = ' we' if dd.weekday() in (3, 4) else ''
+            od = (tab.get('old') or {}).get(d)
+            st_c = ' st' if od else ''
+            note = f' (last price read {fmt_t(od)} Riyadh time: this night could not be read in the latest run)' if od else ''
             if own:
                 o = tab['own'].get(d)
-                out += (f'<td class="n{we}">{a(o["u"], str(o["v"]), o["t"])}</td>' if o else f'<td class="n na{we}">–</td>')
+                out += (f'<td class="n{we}{st_c}">{a(o["u"], str(o["v"]), (o["t"] or "") + note)}</td>' if o else f'<td class="n na{we}">–</td>')
             else:
                 v = row['p'].get(d)
                 if v is None: out += f'<td class="n na{we}">–</td>'; continue
                 ours = tab['own'].get(d, {}).get('v')
                 lo = ' lo' if ours and v < ours else ''
-                out += f'<td class="n{lo}{we}">{a(row["u"].get(d), str(v), row["t"].get(d, ""))}</td>'
+                out += f'<td class="n{lo}{we}{st_c}">{a(row["u"].get(d), str(v), row["t"].get(d, "") + note)}</td>'
         return out
     us = f'<tr class="usr"><th scope="row" class="nm"><span>Us: {E(label)}</span></th>{cells(None, True)}</tr>'
     mr = ''.join((f'<td class="n{" we" if datetime.date.fromisoformat(d).weekday() in (3, 4) else ""}">{mid[d][0]}<small>{mid[d][1]}</small></td>' if d in mid else '<td class="n na">–</td>') for d in dates)
@@ -229,7 +258,9 @@ def hotel_page(k, D, nav):
     for sid, title, src, items in spec:
         tab = D['tables'].get(sid)
         upd = D['updated_by'].get(sid)
-        items = items + [('Updated', (fmt_t(upd) + ' Riyadh time' if upd else 'not yet') + ('. <span class="old">Kept from the last good run: this run could not read the site.</span>' if D['kept'].get(sid) else ''))]
+        nold = len((tab or {}).get('old') or {})
+        items = items + [('Updated', (fmt_t(upd) + ' Riyadh time' if upd else 'not yet') + ('. <span class="old">Kept from the last good run: this run could not read the site.</span>' if D['kept'].get(sid) else '')
+                          + (f' <span class="old">{nold} of {len(dates)} nights could not be read this time; they show the last prices read, in <i>italics</i> (hover a price for the time it was read).</span>' if nold and not D['kept'].get(sid) else ''))]
         body = table(tab, dates, h['label'], src, None) if tab else '<p class="none">No data yet.</p>'
         secs.append(f'<section id="{sid}" class="block"><h2>{E(title)}</h2>{info(items)}{body}</section>')
     d0 = dates[0]
@@ -313,11 +344,17 @@ def main():
                 'expedia': t_google(k, raw, pick_expedia), 'avg': t_google(k, raw, pick_avg)}
         D = {'dates': dates, 'tables': {}, 'updated_by': {}, 'kept': {}}
         for sid, t in tabs.items():
-            if t['ok'] >= max(1, len(dates) // 2):
-                D['tables'][sid] = t; D['updated_by'][sid] = fin
-            elif prev.get('tables', {}).get(sid):
-                D['tables'][sid] = prev['tables'][sid]; D['updated_by'][sid] = prev['updated_by'].get(sid); D['kept'][sid] = True
-            print(k, sid, 'ok', t['ok'], 'kept' if D['kept'].get(sid) else '')
+            pt = prev.get('tables', {}).get(sid); ptime = (prev.get('updated_by') or {}).get(sid)
+            if pt and (pt.get('dates') or prev.get('dates')) and t['ok'] == 0:
+                D['tables'][sid] = pt; D['updated_by'][sid] = ptime; D['kept'][sid] = True     # nothing read at all
+            else:
+                m = merge(t, pt, ptime, dates)
+                if t['ok'] == 0 and not m['rows'] and not m['own']: continue
+                D['tables'][sid] = m
+                fresh = [d for d in dates if d not in m['old'] and count_on(m, d)]
+                if fresh: D['updated_by'][sid] = fin
+                else: D['updated_by'][sid] = ptime; D['kept'][sid] = bool(pt)
+            print(k, sid, 'ok', t['ok'], 'kept' if D['kept'].get(sid) else '', 'old nights', len(D['tables'].get(sid, {}).get('old') or {}))
         cand = candidates(k, raw)
         D['cands'] = cand if len(cand) >= 10 else (prev.get('cands') or cand)
         D['updated'] = max([v for v in D['updated_by'].values() if v] or [fin])

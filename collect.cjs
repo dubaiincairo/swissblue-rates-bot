@@ -32,7 +32,7 @@ async function pool(ctx, n, jobs, fn, budgetMin) {
       const j = jobs[i++]; let timer;
       const limit = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('job took over 75 s')), 75e3); });
       try { out.push(await Promise.race([fn(p, j), limit])); }
-      catch (e) { out.push({ ...j, error: e.message.slice(0, 80) }); if (/75 s/.test(e.message)) { await p.close().catch(() => {}); p = await ctx.newPage(); } }
+      catch (e) { out.push(typeof j === 'string' ? { date: j, error: e.message.slice(0, 80) } : { ...j, error: e.message.slice(0, 80) }); if (/75 s/.test(e.message)) { await p.close().catch(() => {}); p = await ctx.newPage(); } }
       finally { clearTimeout(timer); }
     }
     await p.close().catch(() => {});
@@ -61,7 +61,9 @@ async function booking(p, d) {
     }
     cards = await p.evaluate(BK_EXTRACT);
   }
-  return { src: 'booking', date: d, cards };
+  // nothing read: keep a short note of what Booking.com showed instead, so the log says why
+  const why = cards.length ? undefined : await p.evaluate(() => (document.title + ' | ' + (document.body?.innerText || '')).replace(/\s+/g, ' ').slice(0, 140)).catch(() => 'page not readable');
+  return { src: 'booking', date: d, cards, why };
 }
 
 async function agoda(p, d) {
@@ -131,7 +133,7 @@ async function resolveQ(p, name, q) {
 async function google(p, j) {
   if (gcaptcha >= 3) return { ...j, skipped: true };
   await p.goto(`https://www.google.com/travel/hotels/entity/${j.id}/prices?hl=en&gl=sa&curr=SAR&ts=${gts(j.date, addDays(j.date, 1))}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await sleep(3500);
+  await sleep(3500 + Math.random() * 2500);   // a slower, uneven pace draws fewer Google robot checks
   let t = await p.evaluate(() => document.body.innerText);
   if (/unusual traffic|not a robot/i.test(t)) { gcaptcha++; return { ...j, captcha: true }; }
   const more = p.getByText(/View more options/).first();
@@ -148,8 +150,25 @@ async function google(p, j) {
   const save = () => fs.writeFileSync(OUTF, JSON.stringify({ ...res, finished: new Date().toISOString() }));
   // Watchdog: whatever happens, save what we have and stop after 30 minutes (GitHub step limit is 38).
   setTimeout(() => { console.log('watchdog: 30 minutes reached, saving partial results'); save(); process.exit(0); }, +(process.env.HARD_LIMIT_MIN || 30) * 60e3).unref();
-  if (only.includes('booking')) { res.booking = await pool(ctx, 3, DATES, booking, +(process.env.BUDGET_BOOKING || 9)); save(); console.log(KEY, 'booking', res.booking.filter(r => r.cards?.length).length, '/', DATES.length, Math.round((Date.now() - t0) / 1000) + 's'); }
-  if (only.includes('agoda')) { res.agoda = await pool(ctx, 4, DATES, agoda, +(process.env.BUDGET_AGODA || 10)); save(); console.log(KEY, 'agoda', res.agoda.filter(r => r.cards?.length).length, '/', DATES.length, Math.round((Date.now() - t0) / 1000) + 's'); }
+  // First pass over every night, then up to 2 more passes over the nights that came back empty (a site that
+  // blocks the first searches of a new browser usually answers a minute later).
+  async function collectSite(name, tabs, fn, budget) {
+    const got = new Map(); const done = r => r.cards?.length;
+    let todo = [...DATES];
+    for (let pass = 0; pass < 3 && todo.length; pass++) {
+      if (pass) { const w = got.get(todo[0]); console.log(KEY, name, 'pass', pass + 1, 'retrying', todo.length, 'nights:', todo.join(' '), '| first one showed:', (w?.error || w?.why || '?').slice(0, 140)); await sleep(20000); }
+      const out = await pool(ctx, pass ? 2 : tabs, todo, fn, pass ? 4 : budget);
+      for (const r of out) { const d = r.date; if (d && (done(r) || !got.has(d))) got.set(d, r); }
+      todo = DATES.filter(d => !got.has(d) || !done(got.get(d)));
+    }
+    for (const d of todo) { const r = got.get(d); console.log(KEY, name, 'no prices for', d, (r?.error || r?.why || 'not reached').slice(0, 140)); }
+    return DATES.filter(d => got.has(d)).map(d => got.get(d));
+  }
+  if (only.includes('booking')) {  // warm up: let Booking.com set its cookies once before the searches start
+    try { const w = await ctx.newPage(); await w.goto('https://www.booking.com/index.en-gb.html?selected_currency=SAR', { waitUntil: 'domcontentloaded', timeout: 45000 }); await sleep(8000); await w.close(); } catch (e) { console.log(KEY, 'booking warm-up failed', e.message.slice(0, 80)); }
+  }
+  if (only.includes('booking')) { res.booking = await collectSite('booking', 3, booking, +(process.env.BUDGET_BOOKING || 9)); save(); console.log(KEY, 'booking', res.booking.filter(r => r.cards?.length).length, '/', DATES.length, Math.round((Date.now() - t0) / 1000) + 's'); }
+  if (only.includes('agoda')) { res.agoda = await collectSite('agoda', 4, agoda, +(process.env.BUDGET_AGODA || 10)); save(); console.log(KEY, 'agoda', res.agoda.filter(r => r.cards?.length).length, '/', DATES.length, Math.round((Date.now() - t0) / 1000) + 's'); }
   if (only.includes('google')) {
     // nearest places: from the last published Booking.com + Agoda tables of this hotel (within the radius)
     let prev = {}, gmap = {}; try { prev = JSON.parse(fs.readFileSync(process.env.PREV, 'utf8')); } catch {} try { gmap = JSON.parse(fs.readFileSync(process.env.GMAP, 'utf8')); } catch {}
@@ -172,7 +191,7 @@ async function google(p, j) {
     console.log(KEY, 'google places', ents.length, 'of', cand.length, 'candidates');
     const from = +(process.env.DAY_FROM || 0), to = +(process.env.DAY_TO || DATES.length);
     const jobs = []; for (const d of DATES.slice(from, to)) for (const c of res.gents) jobs.push({ key: c.key, id: c.id, date: d });
-    res.google = await pool(ctx, 6, jobs, google, +(process.env.BUDGET_GOOGLE || 22));
+    res.google = await pool(ctx, +(process.env.GOOGLE_TABS || 3), jobs, google, +(process.env.BUDGET_GOOGLE || 22));
     console.log(KEY, 'google', res.google.filter(r => r.offers?.length).length, '/', jobs.length, 'captcha', gcaptcha, Math.round((Date.now() - t0) / 1000) + 's');
   }
   res.finished = new Date().toISOString();
