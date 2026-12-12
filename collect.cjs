@@ -9,7 +9,6 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function riyadhToday() { return new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10); }
 function addDays(d, n) { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
-const HRAD = (h.radius || 3) + 0.5;
 const D0 = riyadhToday(); const DATES = Array.from({ length: DAYS }, (_, i) => addDays(D0, i));
 
 // Google Hotels date token (same as the research scripts)
@@ -55,12 +54,11 @@ async function booking(p, d) {
   let cards = [];
   for (let i = 0; i < 20; i++) { await sleep(1000); cards = await p.evaluate(BK_EXTRACT); if (cards.length && i > 3) break; }
   if (cards.length) {
-    // keep loading more results (Booking.com shows 25 at a time) until the list stops growing or passes the radius
+    // keep loading more results (Booking.com shows 25 at a time) until the list stops growing
     for (let k = 0, last = 0; k < +(process.env.BOOKING_PAGES || 8); k++) {
       await p.mouse.wheel(0, 8000); await sleep(1500);
       const now = await p.evaluate(() => document.querySelectorAll('[data-testid="property-card"]').length);
-      const far = await p.evaluate(() => { const d = [...document.querySelectorAll('[data-testid="distance"]')].pop()?.innerText || ''; const m = d.match(/([\d.]+)\s*km/); return m ? +m[1] : 0; });
-      if (k && (now === last || far > HRAD)) break; last = now;
+      if (k && now === last) break; last = now;   // (Booking.com's list is not strictly by distance, so no distance cut-off)
       const more = p.getByRole('button', { name: /Load more results/i }).first();
       if (await more.count()) { await more.click({ timeout: 3000 }).catch(() => {}); await sleep(2500); } else break;
     }
