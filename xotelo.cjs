@@ -39,12 +39,16 @@ function plat(n) {
   // 1. every place TripAdvisor lists in the city (kept for 7 days: it is 30-40 calls)
   let list = null; try { const c = JSON.parse(fs.readFileSync(process.env.XLIST, 'utf8')); if (c.loc === loc && Date.now() - c.t < 7 * 864e5) list = c; } catch {}
   if (!list) {
-    const items = []; let total = 1e9;
-    for (let off = 0; off < total && off < 6000; off += 100) {
-      const r = await get(`/list?location_key=${loc}&limit=100&offset=${off}&sort=distance`); total = r.total_count; items.push(...(r.list || [])); await sleep(300);
+    // total_count changes from call to call, so read pages until one comes back empty
+    const items = [], seen = new Set();
+    for (let off = 0; off < 8000; off += 100) {
+      const r = await get(`/list?location_key=${loc}&limit=100&offset=${off}&sort=distance`);
+      const page = r.list || []; for (const x of page) if (!seen.has(x.key)) { seen.add(x.key); items.push(x); }
+      if (!page.length) break; await sleep(300);
     }
     list = { loc, t: Date.now(), items: items.map(x => ({ name: x.name, key: x.key, type: x.accommodation_type, url: x.url, rating: x.review_summary?.rating ?? null, count: x.review_summary?.count ?? 0, lat: x.geo?.latitude, lon: x.geo?.longitude })) };
     console.log(KEY, 'city list read:', list.items.length, 'places');
+    if (list.items.length < 1000) console.log(KEY, 'warning: short city list');
   }
   // 2. our own place + the nearest places with guest reviews
   const R = h.google_radius || h.radius;
