@@ -1,0 +1,18 @@
+# One-off test on branch gsearch-test only: Google Search hotel card prices. Publishes nothing.
+name: gsearch-test
+on:
+  push:
+    branches: [gsearch-test]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CHROME: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm i --no-save --silent playwright-core@1.47.2 && node tests/gsearch-test.cjs
