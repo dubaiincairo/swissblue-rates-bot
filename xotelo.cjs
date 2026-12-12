@@ -10,7 +10,7 @@ const API = 'https://data.xotelo.com/api';
 const CITY = { Riyadh: 'g293995', Jeddah: 'g295419' };
 const USD_SAR = 3.75;                 // the riyal is pegged to the dollar
 const DAYS = +(process.env.DAYS || 31), PLACES = +(process.env.PLACES || 20);
-const OWN = /swiss ?blue|سويس ?بلو/i;
+const OWN = /swiss ?blue|vinas|tulip|سويس ?بلو/i;   // our places (Tulip is listed as "Tulip Al Rawdah")
 const BIG = /Two-Bedroom|Three-Bedroom|Villa|Chalet|Hostel|Resort|Dormitory|غرفتين|فيلا|شاليه/i;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function riyadhToday() { return new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10); }
@@ -56,7 +56,17 @@ function plat(n) {
   const R = h.google_radius || h.radius;
   const near = list.items.filter(x => x.lat != null).map(x => ({ ...x, km: km(h.lat, h.lon, x.lat, x.lon) })).sort((a, b) => a.km - b.km);
   const own = near.find(x => OWN.test(x.name) && x.km < 1.5);
-  const ents = near.filter(x => x !== own && x.km <= R && x.count > 0 && !OWN.test(x.name) && !BIG.test(x.name) && !BIG.test(x.type || '')).slice(0, PLACES);
+  // Many small places on TripAdvisor show no booking-site prices at all, so test the 60 nearest on one night
+  // (a week ahead) and keep the nearest 20 that have prices.
+  const cand = near.filter(x => x !== own && x.km <= R && x.count > 0 && !OWN.test(x.name) && !BIG.test(x.name) && !BIG.test(x.type || '')).slice(0, 60);
+  const probe = DATES[Math.min(7, DATES.length - 1)], priced = new Set(); let pi = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (pi < cand.length) { const x = cand[pi++];
+      try { const r = await get(`/rates?hotel_key=${x.key}&chk_in=${probe}&chk_out=${addDays(probe, 1)}&currency=USD&adults=2&rooms=1`); if ((r.rates || []).some(q => q.rate > 0)) priced.add(x.key); } catch {}
+      await sleep(150); }
+  }));
+  const ents = cand.filter(x => priced.has(x.key)).slice(0, PLACES);
+  console.log(KEY, 'tested', cand.length, 'nearest places on', probe + ':', priced.size, 'have prices');
   const gents = [...(own ? [{ key: 'OWN', name: own.name, id: own.key, url: own.url, km: 0, seg: 'own' }] : []),
     ...ents.map((x, i) => ({ key: 'x' + i, name: x.name, id: x.key, url: x.url, km: Math.round(x.km * 100) / 100, score: x.rating, seg: 'near' }))];
   console.log(KEY, 'own place on TripAdvisor:', own ? own.name : 'not found', '| nearest places:', ents.length);
