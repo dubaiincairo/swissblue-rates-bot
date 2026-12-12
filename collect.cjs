@@ -54,13 +54,10 @@ async function booking(p, d) {
   let cards = [];
   for (let i = 0; i < 20; i++) { await sleep(1000); cards = await p.evaluate(BK_EXTRACT); if (cards.length && i > 3) break; }
   if (cards.length) {
-    // keep loading more results (Booking.com shows 25 at a time) until the list stops growing
-    for (let k = 0, last = 0; k < +(process.env.BOOKING_PAGES || 8); k++) {
+    for (let k = 0; k < 3; k++) {
       await p.mouse.wheel(0, 8000); await sleep(1500);
-      const now = await p.evaluate(() => document.querySelectorAll('[data-testid="property-card"]').length);
-      if (k && now === last) break; last = now;   // (Booking.com's list is not strictly by distance, so no distance cut-off)
       const more = p.getByRole('button', { name: /Load more results/i }).first();
-      if (await more.count()) { await more.click({ timeout: 3000 }).catch(() => {}); await sleep(2500); } else break;
+      if (k < 2 && await more.count()) { await more.click({ timeout: 3000 }).catch(() => {}); await sleep(2500); }
     }
     cards = await p.evaluate(BK_EXTRACT);
   }
