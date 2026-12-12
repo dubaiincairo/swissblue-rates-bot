@@ -42,7 +42,9 @@ function plat(n) {
     // total_count changes from call to call, so read pages until one comes back empty
     const items = [], seen = new Set();
     for (let off = 0; off < 8000; off += 100) {
-      const r = await get(`/list?location_key=${loc}&limit=100&offset=${off}&sort=distance`);
+      // sort=distance only returns the places near the city centre, so read the whole list by popularity
+      let r; try { r = await get(`/list?location_key=${loc}&limit=100&offset=${off}&sort=popularity`); }
+      catch (e) { if (/offset/.test(e.message)) break; throw e; }
       const page = r.list || []; for (const x of page) if (!seen.has(x.key)) { seen.add(x.key); items.push(x); }
       if (!page.length) break; await sleep(300);
     }
