@@ -1,5 +1,5 @@
-# rates.swissblue.sa robot: 31 nights of competitor prices per hotel from Booking.com, Agoda and Google Hotels
-# (Expedia, Hotels.com, Trip.com), then build the multi-page site and deploy it to Vercel project swissblue-rates.
+# rates.swissblue.sa robot: 31 nights of competitor prices per hotel from Booking.com, Agoda and TripAdvisor
+# (Trip.com and the other booking sites, through the free Xotelo API), then build the multi-page site and deploy it to Vercel project swissblue-rates.
 # Public repo = unlimited free GitHub Actions minutes. Needs repository secret VERCEL_TOKEN.
 # The site's "Sync now" button starts this workflow (Vercel env GH_TOKEN, Actions read/write on this repo).
 name: rates
@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         hotel: [Heraa, Alzahraa, Vinas, Tulip]
-        part: [ota, g1, g2]        # ota = Booking.com + Agoda; g1/g2 = Google Hotels nights 1-16 / 17-31
+        part: [ota, ta]            # ota = Booking.com + Agoda; ta = TripAdvisor prices (Xotelo) for the nearest places
     env:
       CHROME: /usr/bin/google-chrome
     steps:
@@ -40,10 +40,11 @@ jobs:
           h=$(echo "${{ matrix.hotel }}" | tr 'A-Z' 'a-z')
           curl -fsS "https://rates.swissblue.sa/data/$h.json" -o prev/hotel.json || true
           curl -fsS "https://rates.swissblue.sa/data/gmap.json" -o prev/gmap.json || true
+          c=$(python3 -c "import json;print({'Riyadh':'g293995','Jeddah':'g295419'}[json.load(open('hotels.json'))['${{ matrix.hotel }}']['city']])")
+          curl -fsS "https://rates.swissblue.sa/data/xlist-$c.json" -o prev/xlist.json || true
           case "${{ matrix.part }}" in
             ota) ONLY=booking,agoda node collect.cjs ${{ matrix.hotel }} raw/${{ matrix.hotel }}.ota.json ;;
-            g1)  ONLY=google DAY_FROM=0 DAY_TO=16 PREV=prev/hotel.json GMAP=prev/gmap.json node collect.cjs ${{ matrix.hotel }} raw/${{ matrix.hotel }}.g1.json ;;
-            g2)  ONLY=google DAY_FROM=16 DAY_TO=31 PREV=prev/hotel.json GMAP=prev/gmap.json node collect.cjs ${{ matrix.hotel }} raw/${{ matrix.hotel }}.g2.json ;;
+            ta)  XLIST=prev/xlist.json node xotelo.cjs ${{ matrix.hotel }} raw/${{ matrix.hotel }}.ta.json ;;
           esac
       - uses: actions/upload-artifact@v4
         if: always()
@@ -75,6 +76,8 @@ jobs:
           for h in heraa alzahraa vinas tulip gmap; do curl -fsS "https://rates.swissblue.sa/data/$h.json" -o "prev/$h.json" || rm -f "prev/$h.json"; done
           python3 build.py raw prev out
           cp -r site/assets site/api site/vercel.json site/robots.txt out/
-      - name: Deploy to Vercel (production)
+      - name: Deploy to Vercel (production from main; a private test copy from any other branch)
         working-directory: out
-        run: npx --yes vercel@latest deploy --prod --yes --token "${{ secrets.VERCEL_TOKEN }}" > /tmp/deploy-url.txt && echo deployed
+        run: |
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then P=--prod; else P=; fi
+          npx --yes vercel@latest deploy $P --yes --token "${{ secrets.VERCEL_TOKEN }}" > /tmp/deploy-url.txt && echo deployed $P && cat /tmp/deploy-url.txt
